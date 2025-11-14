@@ -12,9 +12,20 @@ import { Button } from './ui/button';
 interface UserMessageProps {
   message: Message;
   onMessageUpdate?: (messageId: string, newContent: string) => void;
+  showCheckbox?: boolean;
+  isChecked?: boolean;
+  onCheckboxChange?: (checked: boolean) => void;
+  isExcluded?: boolean;
 }
 
-export default function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
+export default function UserMessage({
+  message,
+  onMessageUpdate,
+  showCheckbox = false,
+  isChecked = true,
+  onCheckboxChange,
+  isExcluded = false,
+}: UserMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -189,16 +200,38 @@ export default function UserMessage({ message, onMessageUpdate }: UserMessagePro
         ) : (
           // Normal message display
           <div className="message flex justify-end w-full">
-            <div className="flex-col max-w-[85%] w-fit">
-              <div className="flex flex-col group">
-                <div className="flex bg-background-accent text-text-on-accent rounded-xl py-2.5 px-4">
-                  <div ref={contentRef}>
-                    <MarkdownContent
-                      content={displayText}
-                      className="text-text-on-accent prose-a:text-text-on-accent prose-headings:text-text-on-accent prose-strong:text-text-on-accent prose-em:text-text-on-accent user-message"
-                    />
+            <div className="flex items-start gap-2 max-w-[85%] w-fit">
+              {showCheckbox && (
+                <input
+                  type="checkbox"
+                  checked={isChecked}
+                  onChange={(e) => {
+                    e.stopPropagation();
+                    onCheckboxChange?.(e.target.checked);
+                  }}
+                  className="mt-2 h-4 w-4 cursor-pointer rounded border border-border-subtle bg-background-default text-background-accent focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-0 hover:border-border-strong transition-colors"
+                  style={{
+                    accentColor: 'var(--background-accent)',
+                  }}
+                  aria-label="Select message"
+                />
+              )}
+              <div className="flex-col w-fit">
+                <div className="flex flex-col group">
+                  <div
+                    className={`flex bg-background-accent text-text-on-accent rounded-xl py-2.5 px-4 ${
+                      isExcluded ? 'opacity-50' : ''
+                    }`}
+                  >
+                    <div ref={contentRef} className={isExcluded ? 'line-through' : ''}>
+                      <MarkdownContent
+                        content={displayText}
+                        className={`text-text-on-accent prose-a:text-text-on-accent prose-headings:text-text-on-accent prose-strong:text-text-on-accent prose-em:text-text-on-accent user-message ${
+                          isExcluded ? 'opacity-70' : ''
+                        }`}
+                      />
+                    </div>
                   </div>
-                </div>
 
                 {/* Render images if any */}
                 {imagePaths.length > 0 && (
@@ -235,6 +268,7 @@ export default function UserMessage({ message, onMessageUpdate }: UserMessagePro
                 </div>
               </div>
             </div>
+          </div>
           </div>
         )}
 

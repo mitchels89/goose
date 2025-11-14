@@ -14,7 +14,7 @@
  * - Configurable batch size and delay
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Message } from '../api';
 import GooseMessage from './GooseMessage';
 import UserMessage from './UserMessage';
@@ -22,7 +22,6 @@ import { SystemNotificationInline } from './context_management/SystemNotificatio
 import { NotificationEvent } from '../hooks/useMessageStream';
 import LoadingGoose from './LoadingGoose';
 import { ChatType } from '../types/chat';
-import { identifyConsecutiveToolCalls, isInChain } from '../utils/toolCallChaining';
 
 interface ProgressiveMessageListProps {
   messages: Message[];
@@ -39,6 +38,9 @@ interface ProgressiveMessageListProps {
   isStreamingMessage?: boolean; // Whether messages are currently being streamed
   onMessageUpdate?: (messageId: string, newContent: string) => void;
   onRenderingComplete?: () => void; // Callback when all messages are rendered
+  showCheckboxes?: boolean;
+  checkedMessages?: Map<string, boolean>;
+  onCheckboxChange?: (messageId: string, checked: boolean) => void;
 }
 
 export default function ProgressiveMessageList({
@@ -55,6 +57,9 @@ export default function ProgressiveMessageList({
   isStreamingMessage = false, // Whether messages are currently being streamed
   onMessageUpdate,
   onRenderingComplete,
+  showCheckboxes = false,
+  checkedMessages = new Map(),
+  onCheckboxChange,
 }: ProgressiveMessageListProps) {
   const [renderedCount, setRenderedCount] = useState(() => {
     // Initialize with either all messages (if small) or first batch (if large)
@@ -162,9 +167,6 @@ export default function ProgressiveMessageList({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLoading, messages.length]);
 
-  // Detect tool call chains
-  const toolCallChains = useMemo(() => identifyConsecutiveToolCalls(messages), [messages]);
-
   // Render messages up to the current rendered count
   const renderMessages = useCallback(() => {
     const messagesToRender = messages.slice(0, renderedCount);
@@ -199,17 +201,47 @@ export default function ProgressiveMessageList({
         }
 
         const isUser = isUserMessage(message);
-        const messageIsInChain = isInChain(index, toolCallChains);
+
+        // Determine if this message should be visually excluded (greyed out)
+        let isExcluded = false;
+        if (isUser && message.id) {
+          // User message is excluded if it's unchecked
+          isExcluded = checkedMessages.get(message.id) === false;
+        } else if (!isUser) {
+          // Assistant message is excluded if it follows an unchecked user message
+          // Find the most recent user message before this one
+          for (let i = index - 1; i >= 0; i--) {
+            const prevMessage = messagesToRender[i];
+            if (isUserMessage(prevMessage) && prevMessage.id) {
+              const prevIsChecked = checkedMessages.get(prevMessage.id) ?? true;
+              if (!prevIsChecked) {
+                isExcluded = true;
+              }
+              break;
+            }
+          }
+        }
 
         return (
           <div
             key={message.id && `${message.id}-${message.content.length}`}
-            className={`relative ${index === 0 ? 'mt-0' : 'mt-4'} ${isUser ? 'user' : 'assistant'} ${messageIsInChain ? 'in-chain' : ''}`}
+            className={`relative ${index === 0 ? 'mt-0' : 'mt-4'} ${isUser ? 'user' : 'assistant'}`}
             data-testid="message-container"
           >
             {isUser ? (
               !hasOnlyToolResponses(message) && (
-                <UserMessage message={message} onMessageUpdate={onMessageUpdate} />
+                <UserMessage
+                  message={message}
+                  onMessageUpdate={onMessageUpdate}
+                  showCheckbox={showCheckboxes}
+                  isChecked={message.id ? checkedMessages.get(message.id) ?? true : true}
+                  onCheckboxChange={
+                    message.id && onCheckboxChange
+                      ? (checked: boolean) => onCheckboxChange(message.id!, checked)
+                      : undefined
+                  }
+                  isExcluded={isExcluded}
+                />
               )
             ) : (
               <GooseMessage
@@ -226,6 +258,7 @@ export default function ProgressiveMessageList({
                   index === messagesToRender.length - 1 &&
                   message.role === 'assistant'
                 }
+                isExcluded={isExcluded}
               />
             )}
           </div>
@@ -243,7 +276,7 @@ export default function ProgressiveMessageList({
     toolCallNotifications,
     isStreamingMessage,
     onMessageUpdate,
-    toolCallChains,
+    checkedMessages,
   ]);
 
   return (

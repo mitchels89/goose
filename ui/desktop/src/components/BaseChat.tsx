@@ -57,6 +57,7 @@ import { ScrollArea, ScrollAreaHandle } from './ui/scroll-area';
 import { RecipeWarningModal } from './ui/RecipeWarningModal';
 import ParameterInputModal from './ParameterInputModal';
 import CreateRecipeFromSessionModal from './recipes/CreateRecipeFromSessionModal';
+import { Button } from './ui/button';
 import { useChatEngine } from '../hooks/useChatEngine';
 import { useRecipeManager } from '../hooks/useRecipeManager';
 import { useFileDrop } from '../hooks/useFileDrop';
@@ -65,6 +66,8 @@ import { ChatState } from '../types/chatState';
 import { ChatType } from '../types/chat';
 import { useToolCount } from './alerts/useToolCount';
 import { Message } from '../api';
+import { ContextUsageModal } from './context_management/ContextUsageModal';
+import { getTextContent } from '../types/message';
 
 // Context for sharing current model info
 const CurrentModelContext = createContext<{ model: string; mode: string } | null>(null);
@@ -115,6 +118,100 @@ function BaseChatContent({
   const disableAnimation = location.state?.disableAnimation || false;
   const [hasStartedUsingRecipe, setHasStartedUsingRecipe] = React.useState(false);
   const [currentRecipeTitle, setCurrentRecipeTitle] = React.useState<string | null>(null);
+  const [showMessageCheckboxes, setShowMessageCheckboxes] = React.useState(false);
+  const [checkedMessages, setCheckedMessages] = React.useState<Map<string, boolean>>(new Map());
+  const [contextUsageModalOpen, setContextUsageModalOpen] = React.useState(false);
+  const [contextUsageBefore, setContextUsageBefore] = React.useState(0);
+  const [contextUsageAfter, setContextUsageAfter] = React.useState(0);
+
+  // Helper function to determine if a message is a user message
+  const isUserMessage = React.useCallback((message: Message): boolean => {
+    if (message.role === 'assistant') {
+      return false;
+    }
+    return !message.content.every((c) => c.type === 'toolConfirmationRequest');
+  }, []);
+
+  // Simple token estimation function (roughly 4 characters per token)
+  const estimateTokens = React.useCallback((text: string): number => {
+    return Math.ceil(text.length / 4);
+  }, []);
+
+  // Calculate total tokens for messages (only agent-visible ones)
+  const calculateContextTokens = React.useCallback(
+    (messages: Message[]): number => {
+      let totalTokens = 0;
+      const tokensPerMessage = 4; // Overhead per message
+
+      messages.forEach((message) => {
+        // Only count agent-visible messages
+        if (!message.metadata.agentVisible) {
+          return;
+        }
+
+        totalTokens += tokensPerMessage;
+        const textContent = getTextContent(message);
+        if (textContent) {
+          totalTokens += estimateTokens(textContent);
+        }
+      });
+
+      return totalTokens;
+    },
+    [estimateTokens]
+  );
+
+  // Filter messages based on checked state (same logic as useMessageStream)
+  const filterMessagesByCheckedState = React.useCallback(
+    (messages: Message[]): Message[] => {
+      if (!checkedMessages || checkedMessages.size === 0) {
+        return messages;
+      }
+
+      const filtered = messages.map((msg) => ({ ...msg, metadata: { ...msg.metadata } }));
+      let excludeUntilNextUser = false;
+
+      for (let i = 0; i < filtered.length; i++) {
+        const msg = filtered[i];
+        const isUser = isUserMessage(msg);
+
+        if (isUser && msg.id) {
+          const isChecked = checkedMessages.get(msg.id) ?? true;
+          if (!isChecked) {
+            excludeUntilNextUser = true;
+            filtered[i] = {
+              ...msg,
+              metadata: { ...msg.metadata, agentVisible: false },
+            };
+          } else {
+            excludeUntilNextUser = false;
+          }
+        } else if (excludeUntilNextUser) {
+          filtered[i] = {
+            ...msg,
+            metadata: { ...msg.metadata, agentVisible: false },
+          };
+        }
+      }
+
+      return filtered;
+    },
+    [checkedMessages, isUserMessage]
+  );
+
+  // Toggle checkbox visibility
+  const toggleMessageCheckboxes = React.useCallback(() => {
+    setShowMessageCheckboxes((prev) => !prev);
+  }, []);
+
+  // Handle checkbox change for a specific message
+  const handleCheckboxChange = React.useCallback((messageId: string, checked: boolean) => {
+    setCheckedMessages((prev) => {
+      const newMap = new Map(prev);
+      newMap.set(messageId, checked);
+      return newMap;
+    });
+  }, []);
 
   // Use shared chat engine
   const {
@@ -136,7 +233,6 @@ function BaseChatContent({
     commandHistory,
     toolCallNotifications,
     sessionMetadata,
-    isUserMessage,
     clearError,
     onMessageUpdate,
   } = useChatEngine({
@@ -152,6 +248,8 @@ function BaseChatContent({
         setHasStartedUsingRecipe(true);
       }
     },
+    checkedMessages,
+    isUserMessage,
   });
 
   // Use shared recipe manager
@@ -174,6 +272,40 @@ function BaseChatContent({
     setIsCreateRecipeModalOpen,
     handleRecipeCreated,
   } = useRecipeManager(chat, location.state?.recipe);
+
+  // Handle save button click - calculate context usage and show modal
+  const handleSaveContextChanges = React.useCallback(() => {
+    // Calculate before (all messages with current agentVisible state)
+    const beforeTokens = calculateContextTokens(filteredMessages);
+
+    // Calculate after (with filtering applied)
+    const filteredMessagesAfter = filterMessagesByCheckedState(filteredMessages);
+    const afterTokens = calculateContextTokens(filteredMessagesAfter);
+
+    setContextUsageBefore(beforeTokens);
+    setContextUsageAfter(afterTokens);
+    setContextUsageModalOpen(true);
+
+    // Close the checkbox mode
+    setShowMessageCheckboxes(false);
+  }, [filteredMessages, calculateContextTokens, filterMessagesByCheckedState]);
+
+  // Initialize all user messages as checked when checkboxes are first shown
+  useEffect(() => {
+    if (showMessageCheckboxes && checkedMessages.size === 0) {
+      const userMessageIds = filteredMessages
+        .filter((msg) => isUserMessage(msg) && msg.id)
+        .map((msg) => msg.id!);
+      
+      if (userMessageIds.length > 0) {
+        const initialChecked = new Map<string, boolean>();
+        userMessageIds.forEach((id) => {
+          initialChecked.set(id, true);
+        });
+        setCheckedMessages(initialChecked);
+      }
+    }
+  }, [showMessageCheckboxes, filteredMessages, isUserMessage, checkedMessages.size]);
 
   // Reset recipe usage tracking when recipe changes
   useEffect(() => {
@@ -312,6 +444,25 @@ function BaseChatContent({
             paddingX={6}
             paddingY={0}
           >
+            {/* Manage Conversation Context banner - sticky at top of chat container */}
+            {showMessageCheckboxes && (
+              <div className="sticky top-0 z-10 bg-background-default px-0 -mx-6 mb-6 pt-6">
+                <div className="flex items-center justify-between px-4 py-2 border-b border-border-subtle bg-background-accent">
+                  <span className="text-sm text-text-on-accent font-medium">
+                    Manage Conversation Context
+                  </span>
+                  <Button
+                    onClick={handleSaveContextChanges}
+                    variant="ghost"
+                    size="sm"
+                    className="text-text-on-accent hover:bg-background-accent/80 hover:text-text-on-accent"
+                  >
+                    Save
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {/* Recipe agent header - sticky at top of chat container */}
             {recipe?.title && (
               <div className="sticky top-0 z-10 bg-background-default px-0 -mx-6 mb-6 pt-6">
@@ -354,6 +505,9 @@ function BaseChatContent({
                       isStreamingMessage={chatState !== ChatState.Idle}
                       onMessageUpdate={onMessageUpdate}
                       onRenderingComplete={handleRenderingComplete}
+                      showCheckboxes={showMessageCheckboxes}
+                      checkedMessages={checkedMessages}
+                      onCheckboxChange={handleCheckboxChange}
                     />
                   ) : (
                     // Render messages with SearchView wrapper when search is enabled
@@ -371,6 +525,9 @@ function BaseChatContent({
                         isStreamingMessage={chatState !== ChatState.Idle}
                         onMessageUpdate={onMessageUpdate}
                         onRenderingComplete={handleRenderingComplete}
+                        showCheckboxes={showMessageCheckboxes}
+                        checkedMessages={checkedMessages}
+                        onCheckboxChange={handleCheckboxChange}
                       />
                     </SearchView>
                   )}
@@ -463,6 +620,7 @@ function BaseChatContent({
             toolCount={toolCount || 0}
             autoSubmit={autoSubmit}
             append={append}
+            onToggleMessageCheckboxes={toggleMessageCheckboxes}
             {...customChatInputProps}
           />
         </div>
@@ -496,6 +654,14 @@ function BaseChatContent({
         onClose={() => setIsCreateRecipeModalOpen(false)}
         sessionId={chat.sessionId}
         onRecipeCreated={handleRecipeCreated}
+      />
+
+      {/* Context Usage Modal */}
+      <ContextUsageModal
+        isOpen={contextUsageModalOpen}
+        onClose={() => setContextUsageModalOpen(false)}
+        beforeTokens={contextUsageBefore}
+        afterTokens={contextUsageAfter}
       />
     </div>
   );

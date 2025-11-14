@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { IoIosCloseCircle, IoIosWarning, IoIosInformationCircle } from 'react-icons/io';
 import { FaPencilAlt, FaSave } from 'react-icons/fa';
+import { Settings } from 'lucide-react';
 import { cn } from '../../utils';
 import { Alert, AlertType } from './types';
 import { upsertConfig } from '../../api';
@@ -27,17 +28,19 @@ const alertStyles: Record<AlertType, string> = {
 export const AlertBox = ({ alert, className }: AlertBoxProps) => {
   const { read } = useConfig();
   const [isEditingThreshold, setIsEditingThreshold] = useState(false);
-  const [loadedThreshold, setLoadedThreshold] = useState<number>(0.8);
-  const [thresholdValue, setThresholdValue] = useState(80);
+  const [loadedThreshold, setLoadedThreshold] = useState<number | null>(null);
+  const [thresholdValue, setThresholdValue] = useState(
+    alert.autoCompactThreshold ? Math.max(1, Math.round(alert.autoCompactThreshold * 100)) : 80
+  );
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     const loadThreshold = async () => {
       try {
         const threshold = await read('GOOSE_AUTO_COMPACT_THRESHOLD', false);
-        if (threshold !== undefined && threshold !== null && typeof threshold === 'number') {
-          setLoadedThreshold(threshold);
-          setThresholdValue(Math.max(1, Math.round(threshold * 100)));
+        if (threshold !== undefined && threshold !== null) {
+          setLoadedThreshold(threshold as number);
+          setThresholdValue(Math.max(1, Math.round((threshold as number) * 100)));
         }
       } catch (err) {
         console.error('Error fetching auto-compact threshold:', err);
@@ -47,7 +50,7 @@ export const AlertBox = ({ alert, className }: AlertBoxProps) => {
     loadThreshold();
   }, [read]);
 
-  const currentThreshold = loadedThreshold;
+  const currentThreshold = loadedThreshold !== null ? loadedThreshold : alert.autoCompactThreshold;
 
   const handleSaveThreshold = async () => {
     if (isSaving) return; // Prevent double-clicks
@@ -101,91 +104,95 @@ export const AlertBox = ({ alert, className }: AlertBoxProps) => {
           <span className="text-[11px]">{alert.message}</span>
 
           {/* Auto-compact threshold indicator with edit */}
-          <div className="flex items-center justify-center gap-1 min-h-[20px]">
-            {isEditingThreshold ? (
-              <>
-                <span className="text-[10px] opacity-70">Auto compact at</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  step="1"
-                  value={thresholdValue}
-                  onChange={(e) => {
-                    const val = parseInt(e.target.value, 10);
-                    // Allow empty input for easier editing
-                    if (e.target.value === '') {
-                      setThresholdValue(1);
-                    } else if (!isNaN(val)) {
-                      // Clamp value between 1 and 100
-                      setThresholdValue(Math.max(1, Math.min(100, val)));
-                    }
-                  }}
-                  onBlur={(e) => {
-                    // On blur, ensure we have a valid value
-                    const val = parseInt(e.target.value, 10);
-                    if (isNaN(val) || val < 1) {
-                      setThresholdValue(1);
-                    } else if (val > 100) {
-                      setThresholdValue(100);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+          {currentThreshold !== undefined && (
+            <div className="flex items-center justify-center gap-1 min-h-[20px]">
+              {isEditingThreshold ? (
+                <>
+                  <span className="text-[10px] opacity-70">Auto compact at</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    step="1"
+                    value={thresholdValue}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      // Allow empty input for easier editing
+                      if (e.target.value === '') {
+                        setThresholdValue(1);
+                      } else if (!isNaN(val)) {
+                        // Clamp value between 1 and 100
+                        setThresholdValue(Math.max(1, Math.min(100, val)));
+                      }
+                    }}
+                    onBlur={(e) => {
+                      // On blur, ensure we have a valid value
+                      const val = parseInt(e.target.value, 10);
+                      if (isNaN(val) || val < 1) {
+                        setThresholdValue(1);
+                      } else if (val > 100) {
+                        setThresholdValue(100);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        handleSaveThreshold();
+                      } else if (e.key === 'Escape') {
+                        setIsEditingThreshold(false);
+                        const resetValue = currentThreshold
+                          ? Math.round(currentThreshold * 100)
+                          : 80;
+                        setThresholdValue(Math.max(1, resetValue));
+                      }
+                    }}
+                    onFocus={(e) => {
+                      // Select all text on focus for easier editing
+                      e.target.select();
+                    }}
+                    onClick={(e) => {
+                      // Prevent issues with text selection
+                      e.stopPropagation();
+                    }}
+                    className="w-12 px-1 text-[10px] bg-white/10 border border-current/30 rounded outline-none text-center focus:bg-white/20 focus:border-current/50 transition-colors"
+                    disabled={isSaving}
+                    autoFocus
+                  />
+                  <span className="text-[10px] opacity-70">%</span>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
                       handleSaveThreshold();
-                    } else if (e.key === 'Escape') {
-                      setIsEditingThreshold(false);
-                      const resetValue = Math.round(currentThreshold * 100);
-                      setThresholdValue(Math.max(1, resetValue));
-                    }
-                  }}
-                  onFocus={(e) => {
-                    // Select all text on focus for easier editing
-                    e.target.select();
-                  }}
-                  onClick={(e) => {
-                    // Prevent issues with text selection
-                    e.stopPropagation();
-                  }}
-                  className="w-12 px-1 text-[10px] bg-white/10 border border-current/30 rounded outline-none text-center focus:bg-white/20 focus:border-current/50 transition-colors"
-                  disabled={isSaving}
-                  autoFocus
-                />
-                <span className="text-[10px] opacity-70">%</span>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    handleSaveThreshold();
-                  }}
-                  disabled={isSaving}
-                  className="p-1 hover:opacity-60 transition-opacity cursor-pointer relative z-50"
-                  style={{ minWidth: '20px', minHeight: '20px', pointerEvents: 'auto' }}
-                >
-                  <FaSave className="w-3 h-3" />
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="text-[10px] opacity-70">
-                  Auto compact at {Math.round(currentThreshold * 100)}%
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setIsEditingThreshold(true);
-                  }}
-                  className="p-1 hover:opacity-60 transition-opacity cursor-pointer relative z-10"
-                  style={{ minWidth: '20px', minHeight: '20px' }}
-                >
-                  <FaPencilAlt className="w-3 h-3 opacity-70" />
-                </button>
-              </>
-            )}
-          </div>
+                    }}
+                    disabled={isSaving}
+                    className="p-1 hover:opacity-60 transition-opacity cursor-pointer relative z-50"
+                    style={{ minWidth: '20px', minHeight: '20px', pointerEvents: 'auto' }}
+                  >
+                    <FaSave className="w-3 h-3" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="text-[10px] opacity-70">
+                    Auto compact at {Math.round(currentThreshold * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsEditingThreshold(true);
+                    }}
+                    className="p-1 hover:opacity-60 transition-opacity cursor-pointer relative z-10"
+                    style={{ minWidth: '20px', minHeight: '20px' }}
+                  >
+                    <FaPencilAlt className="w-3 h-3 opacity-70" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
 
           <div className="flex justify-between w-full relative">
             {(() => {
@@ -256,25 +263,42 @@ export const AlertBox = ({ alert, className }: AlertBoxProps) => {
                 : alert.progress!.total}
             </span>
           </div>
-          {alert.showCompactButton && alert.onCompact && (
-            <button
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                alert.onCompact!();
-              }}
-              disabled={alert.compactButtonDisabled}
-              className={cn(
-                'flex items-center gap-1.5 text-[11px] outline-none mt-1',
-                alert.compactButtonDisabled
-                  ? 'opacity-50 cursor-not-allowed'
-                  : 'hover:opacity-80 cursor-pointer'
+          {(alert.showCompactButton && alert.onCompact) || alert.onManageConversation ? (
+            <div className="flex items-center justify-between gap-2 mt-1">
+              {alert.showCompactButton && alert.onCompact && (
+                <button
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    alert.onCompact!();
+                  }}
+                  disabled={alert.compactButtonDisabled}
+                  className={cn(
+                    'flex items-center gap-1.5 text-[11px] outline-none',
+                    alert.compactButtonDisabled
+                      ? 'opacity-50 cursor-not-allowed'
+                      : 'hover:opacity-80 cursor-pointer'
+                  )}
+                >
+                  {alert.compactIcon}
+                  <span>Compact now</span>
+                </button>
               )}
-            >
-              {alert.compactIcon}
-              <span>Compact now</span>
-            </button>
-          )}
+              {alert.onManageConversation && (
+                <button
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    alert.onManageConversation!();
+                  }}
+                  className="flex items-center gap-1.5 text-[11px] outline-none hover:opacity-80 cursor-pointer ml-auto"
+                >
+                  <Settings size={12} />
+                  <span>Manage conversation</span>
+                </button>
+              )}
+            </div>
+          ) : null}
         </div>
       ) : (
         <>

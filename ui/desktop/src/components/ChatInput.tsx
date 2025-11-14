@@ -90,6 +90,7 @@ interface ChatInputProps {
   autoSubmit: boolean;
   append?: (message: Message) => void;
   isExtensionsLoading?: boolean;
+  onToggleMessageCheckboxes?: () => void;
 }
 
 export default function ChatInput({
@@ -117,6 +118,7 @@ export default function ChatInput({
   autoSubmit = false,
   append: _append,
   isExtensionsLoading = false,
+  onToggleMessageCheckboxes,
 }: ChatInputProps) {
   const [_value, setValue] = useState(initialValue);
   const [displayValue, setDisplayValue] = useState(initialValue); // For immediate visual feedback
@@ -477,6 +479,10 @@ export default function ChatInput({
           handleSubmit(customEvent);
         },
         compactIcon: <ScrollText size={12} />,
+        onManageConversation: () => {
+          window.dispatchEvent(new CustomEvent('hide-alert-popover'));
+          onToggleMessageCheckboxes?.();
+        },
       });
     }
 
